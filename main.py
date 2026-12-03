@@ -24,7 +24,7 @@ intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
 
-EXTENSIONS = ["cogs.moderation", "cogs.guard", "cogs.engage", "cogs.tickets", "cogs.panels", "cogs.live", "cogs.azkar"]
+EXTENSIONS = ["cogs.moderation", "cogs.guard", "cogs.engage", "cogs.tickets", "cogs.panels", "cogs.live", "cogs.azkar", "cogs.levels"]
 
 
 class M7Bot(commands.Bot):

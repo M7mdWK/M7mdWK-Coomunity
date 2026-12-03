@@ -16,6 +16,46 @@ class Engage(commands.Cog):
         self.line_cache = {}
 
     # ---------------- welcome / leave ----------------
+    async def cog_load(self):
+        self.bot.actions["welcome_test"] = self.welcome_test
+
+    async def send_welcome(self, member, test=False):
+        """Returns a short result message (used by the dashboard test button)."""
+        g = member.guild
+        full = self.bot.store.get(g.id)
+        cfg = full["welcome"]
+        if not cfg.get("enabled") and not test:
+            return "Welcome is off."
+        ch = text_channel(g, cfg.get("channel"))
+        if not ch:
+            return "Choose the welcome channel first."
+        perms = ch.permissions_for(g.me)
+        if not (perms.view_channel and perms.send_messages and perms.embed_links):
+            return f"I can't send embeds in #{ch.name}. Give my role View, Send Messages and Embed Links there."
+        # mentions don't work inside embed titles, so use the plain name there
+        title = (cfg.get("title") or "").replace("{user}", member.display_name)
+        desc = cfg.get("message") or ""
+        e = discord.Embed(title=fmt(title, member)[:256] or None, description=fmt(desc, member)[:4096] or None,
+                          color=color(full["general"].get("color")))
+        if valid_url(cfg.get("image")):
+            e.set_image(url=cfg["image"].strip())
+        if cfg.get("avatar", True):
+            e.set_thumbnail(url=member.display_avatar.url)
+        if not (e.title or e.description or e.image):
+            return "Write a title or a message first."
+        await ch.send(content=member.mention, embed=e,
+                      allowed_mentions=discord.AllowedMentions(users=not test, roles=False, everyone=False))
+        if cfg.get("dm") and cfg.get("dm_message") and not test:
+            try:
+                await member.send(fmt(cfg["dm_message"], member))
+            except discord.HTTPException:
+                pass
+        return f"Welcome sent to #{ch.name}" + (" (test, using the server owner)" if test else "")
+
+    async def welcome_test(self, guild, cfg):
+        member = guild.get_member(guild.owner_id) or guild.me
+        return await self.send_welcome(member, test=True)
+
     @commands.Cog.listener()
     async def on_member_join(self, member):
         cfg = self.bot.store.get(member.guild.id)["welcome"]
@@ -23,26 +63,14 @@ class Engage(commands.Cog):
         if roles:
             try:
                 await member.add_roles(*roles, reason="Auto role")
-            except discord.HTTPException:
-                pass
-        if member.bot or not cfg.get("enabled"):
+            except discord.HTTPException as e:
+                print(f"Auto role failed in {member.guild}: {e} (move the bot role above these roles)")
+        if member.bot:
             return
-        ch = text_channel(member.guild, cfg.get("channel"))
-        if ch:
-            e = build_embed({"title": cfg.get("title"), "description": cfg.get("message"),
-                             "image": cfg.get("image"), "color": self.bot.store.get(member.guild.id)["general"]["color"]},
-                            member)
-            if cfg.get("avatar", True):
-                e.set_thumbnail(url=member.display_avatar.url)
-            try:
-                await ch.send(content=member.mention, embed=e)
-            except discord.HTTPException:
-                pass
-        if cfg.get("dm") and cfg.get("dm_message"):
-            try:
-                await member.send(fmt(cfg["dm_message"], member))
-            except discord.HTTPException:
-                pass
+        try:
+            await self.send_welcome(member)
+        except discord.HTTPException as e:
+            print(f"Welcome failed in {member.guild}: {e}")
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
@@ -52,10 +80,10 @@ class Engage(commands.Cog):
         ch = text_channel(member.guild, cfg.get("leave_channel") or cfg.get("channel"))
         if ch:
             try:
-                await ch.send(embed=discord.Embed(description=fmt(cfg.get("leave_message"), member),
+                await ch.send(embed=discord.Embed(description=fmt(cfg.get("leave_message"), member).replace(member.mention, f"**{member.name}**"),
                                                   color=0xED4245))
-            except discord.HTTPException:
-                pass
+            except discord.HTTPException as e:
+                print(f"Goodbye failed in {member.guild}: {e}")
 
     # ---------------- auto mod ----------------
     async def automod(self, m, cfg):

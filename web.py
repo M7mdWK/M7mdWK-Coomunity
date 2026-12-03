@@ -141,6 +141,7 @@ def make_app(bot):
                       "members": g.member_count, "channels": len(g.channels), "roles": len(g.roles),
                       "boosts": g.premium_subscription_count, "bot_role_position": g.me.top_role.position},
             "config": cfg, "channels": chans, "roles": roles,
+            "emojis": [{"id": str(e.id), "name": e.name, "animated": e.animated, "url": str(e.url)} for e in g.emojis],
             "uptime": int((discord.utils.utcnow() - bot.started_at).total_seconds()),
             "ping": round(bot.latency * 1000),
             "live_keys": {"kick": bool(os.getenv("KICK_CLIENT_ID") and os.getenv("KICK_CLIENT_SECRET")),

@@ -2,7 +2,7 @@
 import asyncio
 import discord
 from discord.ext import commands
-from utils import (build_embed, embed_is_empty, link_view, text_channel, roles_from, has_any_role,
+from utils import (fmt, build_embed, embed_is_empty, link_view, text_channel, roles_from, has_any_role,
                    to_int, emoji_or_none, color)
 
 
@@ -273,15 +273,26 @@ class Panels(commands.Cog):
             if role:
                 await member.add_roles(role, reason=f"Application accepted by {i.user}")
                 note = f" · gave {role.mention}"
+        dm_note = ""
         if member:
+            label = opt.get("label") or "Application"
+            custom = (opt.get("accept_message") if accepted else opt.get("reject_message")) or ""
+            text = custom.strip() or (f"Your application for **{label}** was accepted ✅" if accepted
+                                      else f"Your application for **{label}** was not accepted this time.")
+            text = fmt(text, member).replace("{option}", label)
+            e_dm = discord.Embed(title=("✅ Application accepted" if accepted else "✖️ Application rejected"),
+                                 description=text[:4096], color=0x57F287 if accepted else 0xED4245)
+            e_dm.set_footer(text=f"{i.guild.name} · {label}")
             try:
-                await member.send(f"**{i.guild.name}**: your application" + (f" for **{opt['label']}**" if opt.get("label") else "")
-                                  + " was " + ("accepted ✅" if accepted else "rejected ✖️"))
+                await member.send(embed=e_dm)
+                dm_note = " · message sent in DM"
             except discord.HTTPException:
-                pass
+                dm_note = " · could not DM the member (DMs closed)"
+        elif uid:
+            dm_note = " · member left the server"
         e = i.message.embeds[0] if i.message.embeds else discord.Embed()
         e.color = 0x57F287 if accepted else 0xED4245
-        e.add_field(name="Result", value=("✅ Accepted" if accepted else "✖️ Rejected") + f" by {i.user.mention}{note}", inline=False)
+        e.add_field(name="Result", value=("✅ Accepted" if accepted else "✖️ Rejected") + f" by {i.user.mention}{note}{dm_note}", inline=False)
         await i.response.edit_message(embed=e, view=None)
 
 

@@ -261,7 +261,7 @@ palette:'M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-1.5a1.5 1.5 0 0 0-1 2.6A1.5 1
 rules:'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
 search:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
 plus:'M12 5v14 M5 12h14', x:'M18 6 6 18 M6 6l12 12', send:'M22 2 11 13 M22 2l-7 20-4-9-9-4z',
-live:'M4.9 19.1a10 10 0 0 1 0-14.2 M7.8 16.2a6 6 0 0 1 0-8.4 M16.2 7.8a6 6 0 0 1 0 8.4 M19.1 4.9a10 10 0 0 1 0 14.2 M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', menu:'M3 6h18 M3 12h18 M3 18h18', out:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9', swap:'M7 16V4 M3 8l4-4 4 4 M17 8v12 M21 16l-4 4-4-4'
+live:'M4.9 19.1a10 10 0 0 1 0-14.2 M7.8 16.2a6 6 0 0 1 0-8.4 M16.2 7.8a6 6 0 0 1 0 8.4 M19.1 4.9a10 10 0 0 1 0 14.2 M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', moon:'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z', menu:'M3 6h18 M3 12h18 M3 18h18', out:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9', swap:'M7 16V4 M3 8l4-4 4 4 M17 8v12 M21 16l-4 4-4-4'
 };
 const svg = (n,c='') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${c}"><path d="${I[n]}"/></svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -281,6 +281,7 @@ selfroles:{name:'Self Roles', icon:'roles', tool:1, desc:'Members pick their own
 colors:{name:'Colors', icon:'palette', tool:1, desc:'A menu where members choose their name color.', action:['colors','Send color menu']},
 embed:{name:'Messages & Embeds', icon:'embed', tool:1, desc:'Write any message or embed and send it as the bot, with link buttons.', action:['embed','Send message']},
 rules:{name:'Rules', icon:'rules', tool:1, desc:'Write your rules once and post them as a clean numbered embed.', action:['rules','Send rules']},
+azkar:{name:'Azkar & Duas', icon:'moon', desc:'Adhkar in one channel and duas in another, each on its own timer. 14 adhkar and 30 duas, a different one each time.', action:['azkar_test','Send one now']},
 commands:{name:'Custom Commands', icon:'term', desc:'Your own commands like !kick-link or !socials with any reply.'},
 autoreply:{name:'Auto Reply', icon:'msg', desc:'The bot answers when someone writes a trigger word.'},
 autolines:{name:'Auto Lines', icon:'lines', desc:'Sends your line image after every message in the channels you pick.'},
@@ -288,7 +289,7 @@ live:{name:'Alerts', icon:'live', desc:'Posts your message when you go live on K
 autoreactions:{name:'Auto Reactions', icon:'smile', desc:'Adds reactions to every message in a channel.'},
 };
 const GROUPS = [['Core',['overview','general','mod']],['Safety',['automod','protection','logs']],
-['Community',['tickets','welcome','apply','selfroles','colors']],['Messages',['embed','rules','commands','autoreply']],['Streaming',['live','autolines','autoreactions']]];
+['Community',['tickets','welcome','apply','selfroles','colors']],['Messages',['embed','rules','azkar','commands','autoreply']],['Streaming',['live','autolines','autoreactions']]];
 const CMDS = [['ban','Ban / unban'],['kick','Kick a member'],['timeout','Timeout / untimeout'],['clear','Delete messages'],['warn','Warn + /warnings'],['lock','Lock / unlock channel'],['slowmode','Slowmode'],['say','Bot says a message']];
 
 const F = {
@@ -319,6 +320,8 @@ embed:[['Message',[['channel','channel','Channel'],['color','color','Color'],['c
  ['Link buttons',[['buttons','list','',{max:5,add:'Add button',title:'label',fields:[['label','text','Text'],['url','url','Link']]}]]]],
 rules:[['Look',[['channel','channel','Channel'],['color','color','Color'],['title','text','Title','','w'],['intro','textarea','Intro','','w'],['image','url','Image URL'],['footer','text','Footer']]],
  ['Rules',[['items','list','',{max:40,add:'Add rule',title:'text',fields:[['text','textarea','Rule','','w']]}]]]],
+azkar:[['🤍 Adhkar',[['azkar_channel','channel','Adhkar channel','Empty = no adhkar'],['azkar_interval','select','Every',[['5','5 minutes'],['10','10 minutes'],['15','15 minutes'],['30','30 minutes'],['60','1 hour'],['120','2 hours'],['180','3 hours'],['360','6 hours'],['720','12 hours'],['1440','24 hours']]]]],
+ ['🤲 Duas',[['duas_channel','channel','Duas channel','Empty = no duas'],['duas_interval','select','Every',[['5','5 minutes'],['10','10 minutes'],['15','15 minutes'],['30','30 minutes'],['60','1 hour'],['120','2 hours'],['180','3 hours'],['360','6 hours'],['720','12 hours'],['1440','24 hours']]]]]],
 commands:[['Commands',[['items','list','',{max:50,add:'Add command',title:'name',fields:[['name','text','Command','Without the prefix'],['embed','toggle','Reply as embed'],['response','textarea','Reply','','w'],['delete_trigger','toggle','Delete the command message']]}]]]],
 autoreply:[['Replies',[['items','list','',{max:50,add:'Add reply',title:'trigger',fields:[['trigger','text','When someone writes'],['match','select','Match',[['contains','Contains'],['exact','Exactly'],['starts','Starts with']]],['reply','textarea','Bot replies','','w'],['as_reply','toggle','Reply to the message']]}]]]],
 autolines:[['Line',[['channels','channels','Channels','','w'],['image','url','Line image URL','Upload to GitHub or postimages.org and paste the direct link','w']]]],
@@ -327,7 +330,7 @@ live:[['Where',[['channel','channel','Alerts channel'],['mention','select','Ment
  ['YouTube videos',[['youtube_enabled','toggle','New video alerts'],['youtube_handle','text','YouTube channel','@M7mdWK, the channel link or the UC… ID'],['youtube_shorts','toggle','Include Shorts'],['youtube_message','textarea','Message','{streamer} {title} {link} — checked every 3 minutes','w']]]],
 autoreactions:[['Channels',[['items','list','',{max:20,add:'Add channel',title:'emojis',fields:[['channel','channel','Channel'],['emojis','text','Emojis','Separate with spaces: 👍 ❤️ 🔥']]}]]]],
 };
-const HAS_PV = ['live','tickets','welcome','apply','selfroles','colors','embed','rules','autolines','commands','autoreply'];
+const HAS_PV = ['azkar','live','tickets','welcome','apply','selfroles','colors','embed','rules','autolines','commands','autoreply'];
 
 /* ---------- demo data ---------- */
 const DEMO = (() => {
@@ -349,6 +352,7 @@ const DEMO = (() => {
   autoreply:{enabled:true,items:[{trigger:'السلام عليكم',reply:'وعليكم السلام ورحمة الله 🌙',match:'contains',as_reply:true},{trigger:'live?',reply:'Stream starts at 9 PM 🔴',match:'exact',as_reply:true}]},
   autolines:{enabled:true,channels:[id('general'),id('clips')],image:'https://i.postimg.cc/line.png'},
   live:{enabled:true,channel:id('kick-live'),mention:'everyone',role:'',embed:true,kick_enabled:true,kick_slug:'m7mdwk',kick_message:'🔴 {streamer} is live on Kick!\n**{title}**\n{link}',youtube_enabled:true,youtube_handle:'@M7mdWK',youtube_shorts:true,youtube_message:'📺 {streamer} posted a new video!\n**{title}**\n{link}'},
+  azkar:{enabled:true,azkar_channel:id('general'),azkar_interval:'60',duas_channel:id('clips'),duas_interval:'180'},
   autoreactions:{enabled:false,items:[{channel:id('clips'),emojis:'🔥 💙'}]},
   embed:{channel:id('general'),content:'@everyone',title:'🔴 LIVE NOW',description:'M7mdWK is live on **Kick** — come say hi!',color:'#53fc18',image:'',thumbnail:'',author:'M7mdWK',footer:'M7mdWK Community',buttons:[{label:'Watch on Kick',url:'https://kick.com/m7mdwk'}]},
   rules:{channel:id('rules'),title:'📜 Server Rules',intro:'Please read and follow the rules.',items:[{text:'Respect everyone. No insults or racism.'},{text:'No spam, ads or invite links.'},{text:'Keep chat in the right channels.'},{text:'Staff decisions are final.'}],color:'#2f8cff',image:'',footer:'M7mdWK Community'},
@@ -440,6 +444,11 @@ function preview(m){ const c=S.cfg[m];
   if(c.kick_enabled) out.push(one('Kick','#53fc18',c.kick_message,c.kick_slug||'m7mdwk','Just Chatting'));
   if(c.youtube_enabled) out.push(one('YouTube','#ff0033',c.youtube_message,(c.youtube_handle||'M7mdWK').replace(/.*\//,'').replace('@',''),''));
   return out.join('<div style="height:18px"></div>') || '<div class="dtext">Turn on Kick or YouTube to see the alert.</div>'; }
+ if(m==='azkar'){ const EV={'5':'5 minutes','10':'10 minutes','15':'15 minutes','30':'30 minutes','60':'hour','120':'2 hours','180':'3 hours','360':'6 hours','720':'12 hours','1440':'24 hours'};
+  const one=(h,t,ch,iv)=>`<div class="pvh" style="margin:${ch?'0 0 10px':'0'}">#${esc((chanById(ch)||{}).name||'')} · every ${EV[iv]||'hour'}</div>`+msg(`<div class="emb" style="--c:${esc(S.cfg.general.color||'#2f8cff')}"><div><div class="ea">${h}</div><div class="ed" dir="rtl" style="font-size:16px"><b>${t}</b></div><div class="ef">${esc(S.data.guild.name)}</div></div></div>`);
+  const out=[]; if(c.azkar_channel) out.push(one('🤍 ذكر','سُبْحَانَ اللهِ وَبِحَمْدِهِ، سُبْحَانَ اللهِ الْعَظِيمِ',c.azkar_channel,c.azkar_interval));
+  if(c.duas_channel) out.push(one('🤲 دعاء','﴿رَبِّ اشْرَحْ لِي صَدْرِي * وَيَسِّرْ لِي أَمْرِي﴾',c.duas_channel,c.duas_interval));
+  return out.join('<div style="height:18px"></div>') || '<div class="dtext">Choose a channel for adhkar or duas.</div>'; }
  if(m==='autolines') return msg(`<div class="dtext">Who's ready for tonight's stream? 🔥</div>`, {name:'Member', av:LOGO}) + `<div style="height:14px"></div>` + msg(/^https?:/.test(c.image)?`<img src="${esc(c.image)}" alt="" style="max-width:100%;margin-top:6px" onerror="this.outerHTML='<span class=&quot;lineimg&quot;></span>'">`:'<span class="lineimg"></span>');
  if(m==='commands'){ const it=c.items.find(x=>x.name&&x.response); if(!it) return '<div class="dtext">Add a command to see it here.</div>'; const p=S.cfg.general.prefix||'!';
   return msg(`<div class="dtext">${esc(p+it.name)}</div>`,{name:'Member',av:LOGO})+'<div style="height:14px"></div>'+msg(it.embed?emb({color:S.cfg.general.color},md(it.response)):`<div class="dtext" dir="auto">${md(it.response)}</div>`); }

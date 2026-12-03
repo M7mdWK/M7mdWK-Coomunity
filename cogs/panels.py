@@ -1,45 +1,21 @@
-"""Messages & embeds, rules, self roles, color roles, applications."""
+"""Messages & embeds, rules, self roles, color roles, applications (DM questions)."""
+import asyncio
 import discord
 from discord.ext import commands
 from utils import (build_embed, embed_is_empty, link_view, text_channel, roles_from, has_any_role,
                    to_int, emoji_or_none, color)
 
 
-class ApplyModal(discord.ui.Modal):
-    def __init__(self, cog, questions):
-        super().__init__(title="Application", timeout=900)
-        self.cog = cog
-        self.inputs = []
-        for q in questions[:5]:
-            ti = discord.ui.TextInput(label=q[:45], style=discord.TextStyle.paragraph, max_length=1000, required=True)
-            self.add_item(ti)
-            self.inputs.append((q, ti))
-
-    async def on_submit(self, i: discord.Interaction):
-        a = self.cog.bot.store.get(i.guild.id)["apply"]
-        ch = text_channel(i.guild, a.get("review_channel"))
-        if not ch:
-            return await i.response.send_message("Applications are not set up yet.", ephemeral=True)
-        e = discord.Embed(title="📝 New application", color=color(a.get("color")),
-                          description=f"**Applicant:** {i.user.mention} · {i.user}\nAccount created {discord.utils.format_dt(i.user.created_at, 'R')}")
-        for q, ti in self.inputs:
-            e.add_field(name=q[:256], value=(ti.value or "—")[:1024], inline=False)
-        e.set_thumbnail(url=i.user.display_avatar.url)
-        v = discord.ui.View(timeout=None)
-        v.add_item(discord.ui.Button(custom_id=f"ap:acc:{i.user.id}", label="Accept", emoji="✅", style=discord.ButtonStyle.success))
-        v.add_item(discord.ui.Button(custom_id=f"ap:rej:{i.user.id}", label="Reject", emoji="✖️", style=discord.ButtonStyle.danger))
-        await ch.send(embed=e, view=v)
-        await i.response.send_message("Your application was sent ✅ Good luck!", ephemeral=True)
-
-
 class Panels(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.sessions = set()   # (guild_id, user_id) with an application in progress
 
     async def cog_load(self):
         self.bot.actions.update({"embed": self.send_embed, "rules": self.send_rules,
-                                 "selfroles": self.send_selfroles, "colors": self.send_colors,
-                                 "apply": self.send_apply})
+                                 "selfroles": self.send_selfroles, "colors": self.send_colors})
+        for n in range(10):   # one "send" button per application panel
+            self.bot.actions[f"apply{n}"] = (lambda g, c, n=n: self.send_apply(g, c, n))
 
     # ---------- senders (called from the dashboard) ----------
     async def send_embed(self, guild, cfg):
@@ -113,19 +89,30 @@ class Panels(commands.Cog):
         await ch.send(embed=build_embed(c, guild=guild), view=v)
         return f"Color panel sent to #{ch.name}"
 
-    async def send_apply(self, guild, cfg):
-        a = cfg["apply"]
-        ch = text_channel(guild, a.get("panel_channel"))
+    @staticmethod
+    def questions_of(opt):
+        return [q.strip() for q in (opt.get("questions") or "").splitlines() if q.strip()][:20]
+
+    async def send_apply(self, guild, cfg, n):
+        panels = cfg["apply"].get("panels", [])
+        if n >= len(panels):
+            return "Save the panel first."
+        p = panels[n]
+        ch = text_channel(guild, p.get("channel"))
         if not ch:
-            return "Choose the panel channel first."
-        if not [q for q in a.get("questions", []) if q.get("q")]:
-            return "Add at least one question."
-        if not text_channel(guild, a.get("review_channel")):
-            return "Choose the review channel first."
+            return "Choose the channel for this panel first."
+        opts = [(k, o) for k, o in enumerate(p.get("options", [])) if o.get("label") and self.questions_of(o)][:25]
+        if not opts:
+            return "Add at least one option with questions."
+        if not any(text_channel(guild, o.get("review_channel") or cfg["apply"].get("review_channel")) for _, o in opts):
+            return "Choose a review channel first (General or inside the option)."
+        sel = discord.ui.Select(custom_id=f"ap:sel:{n}", placeholder=(p.get("placeholder") or "Choose what to apply for")[:150])
+        for k, o in opts:
+            sel.add_option(label=o["label"][:100], value=str(k), emoji=emoji_or_none(o.get("emoji")),
+                           description=(o.get("description") or None) and o["description"][:100])
         v = discord.ui.View(timeout=None)
-        v.add_item(discord.ui.Button(custom_id="ap:open", label=a.get("button_label") or "Apply", emoji="📝",
-                                     style=discord.ButtonStyle.primary))
-        await ch.send(embed=build_embed(a, guild=guild), view=v)
+        v.add_item(sel)
+        await ch.send(embed=build_embed(p, guild=guild), view=v)
         return f"Application panel sent to #{ch.name}"
 
     # ---------- button / menu handling ----------
@@ -141,10 +128,12 @@ class Panels(commands.Cog):
                 await self.selfrole_toggle(i, to_int(cid[3:]))
             elif cid == "clr":
                 await self.color_pick(i)
-            elif cid == "ap:open":
-                await self.apply_open(i)
-            elif cid.startswith("ap:"):
+            elif cid.startswith("ap:sel:"):
+                await self.apply_select(i, to_int(cid.split(":")[2]) or 0)
+            elif cid.startswith(("ap:acc:", "ap:rej:")):
                 await self.apply_review(i, cid)
+            elif cid == "ap:open":
+                await i.response.send_message("This panel is old. Ask the staff to send the new one.", ephemeral=True)
         except discord.Forbidden:
             if not i.response.is_done():
                 await i.response.send_message("My role must be higher than these roles.", ephemeral=True)
@@ -191,31 +180,103 @@ class Panels(commands.Cog):
         else:
             await i.response.send_message("Color removed.", ephemeral=True)
 
-    async def apply_open(self, i):
+    async def apply_select(self, i, n):
         a = self.bot.store.get(i.guild.id)["apply"]
+        panels = a.get("panels", [])
+        k = to_int((i.data.get("values") or ["-1"])[0])
         if not a.get("enabled", True):
             return await i.response.send_message("Applications are closed right now.", ephemeral=True)
-        qs = [q["q"] for q in a.get("questions", []) if q.get("q")]
+        if n >= len(panels) or k is None or not (0 <= k < len(panels[n].get("options", []))):
+            return await i.response.send_message("This option is no longer available.", ephemeral=True)
+        opt = panels[n]["options"][k]
+        qs = self.questions_of(opt)
         if not qs:
-            return await i.response.send_message("Applications are not set up yet.", ephemeral=True)
-        await i.response.send_modal(ApplyModal(self, qs))
+            return await i.response.send_message("This application is not set up yet.", ephemeral=True)
+        key = (i.guild.id, i.user.id)
+        if key in self.sessions:
+            return await i.response.send_message("You already have an application open in your DMs. Finish it or type `cancel` there.", ephemeral=True)
+        await i.response.defer(ephemeral=True, thinking=True)
+        try:
+            await i.message.edit(view=discord.ui.View.from_message(i.message, timeout=None))   # reset the menu
+        except Exception:
+            pass
+        intro = discord.Embed(title=f"📝 {opt['label']}", color=color(panels[n].get("color")),
+                              description=f"Application for **{i.guild.name}**\n{len(qs)} questions. Answer each one in a message here.\nType `cancel` at any time to stop.")
+        try:
+            dm = await i.user.create_dm()
+            await dm.send(embed=intro)
+        except discord.HTTPException:
+            return await i.followup.send("I can't send you a DM. Turn on **Direct Messages** for this server "
+                                         "(server name → Privacy Settings) and try again.", ephemeral=True)
+        await i.followup.send("Check your DMs 📩", ephemeral=True)
+        self.sessions.add(key)
+        asyncio.create_task(self.run_application(i.guild, i.user, dm, n, k, qs))
+
+    async def run_application(self, guild, user, dm, n, k, qs):
+        key = (guild.id, user.id)
+        answers = []
+        try:
+            for num, q in enumerate(qs, 1):
+                await dm.send(embed=discord.Embed(title=f"Question {num}/{len(qs)}", description=q, color=0x2F8CFF)
+                              .set_footer(text="Type cancel to stop · 10 minutes per answer"))
+                try:
+                    m = await self.bot.wait_for("message", timeout=600,
+                                                check=lambda m: m.author.id == user.id and m.guild is None)
+                except asyncio.TimeoutError:
+                    await dm.send("⏰ Time is up, the application was cancelled. You can start again from the server.")
+                    return
+                text = (m.content or "").strip()
+                if text.lower() in ("cancel", "الغاء", "إلغاء", "الغاء التقديم"):
+                    await dm.send("Application cancelled.")
+                    return
+                if m.attachments:
+                    text = (text + "\n" + "\n".join(x.url for x in m.attachments)).strip()
+                answers.append((q, text or "—"))
+            a = self.bot.store.get(guild.id)["apply"]
+            panels = a.get("panels", [])
+            opt = panels[n]["options"][k] if n < len(panels) and k < len(panels[n].get("options", [])) else {}
+            ch = text_channel(guild, opt.get("review_channel") or a.get("review_channel"))
+            if not ch:
+                await dm.send("Sorry, the staff didn't set a review channel yet. Your answers were not sent.")
+                return
+            e = discord.Embed(title=f"📝 New application · {opt.get('label', 'Application')}", color=0x2F8CFF,
+                              description=f"**Applicant:** {user.mention} · {user}\nAccount created {discord.utils.format_dt(user.created_at, 'R')}")
+            for q, ans in answers[:25]:
+                e.add_field(name=q[:256], value=ans[:1024], inline=False)
+            e.set_thumbnail(url=user.display_avatar.url)
+            v = discord.ui.View(timeout=None)
+            v.add_item(discord.ui.Button(custom_id=f"ap:acc:{user.id}:{n}:{k}", label="Accept", emoji="✅", style=discord.ButtonStyle.success))
+            v.add_item(discord.ui.Button(custom_id=f"ap:rej:{user.id}:{n}:{k}", label="Reject", emoji="✖️", style=discord.ButtonStyle.danger))
+            await ch.send(embed=e, view=v)
+            await dm.send(embed=discord.Embed(description="✅ Your application was sent to the staff. Good luck!", color=0x57F287))
+        except discord.HTTPException as e:
+            print("Application error:", e)
+        finally:
+            self.sessions.discard(key)
 
     async def apply_review(self, i, cid):
         a = self.bot.store.get(i.guild.id)["apply"]
         if not (i.user.guild_permissions.manage_roles or has_any_role(i.user, a.get("reviewer_roles"))):
             return await i.response.send_message("Only reviewers can do this.", ephemeral=True)
-        _, act, uid = cid.split(":")
-        member = i.guild.get_member(to_int(uid))
-        accepted = act == "acc"
+        parts = cid.split(":")
+        accepted = parts[1] == "acc"
+        uid = to_int(parts[2])
+        n, k = (to_int(parts[3]), to_int(parts[4])) if len(parts) >= 5 else (None, None)
+        opt = {}
+        panels = a.get("panels", [])
+        if n is not None and n < len(panels) and k is not None and k < len(panels[n].get("options", [])):
+            opt = panels[n]["options"][k]
+        member = i.guild.get_member(uid or 0)
         note = ""
         if accepted and member:
-            role = i.guild.get_role(to_int(a.get("accept_role")))
+            role = i.guild.get_role(to_int(opt.get("accept_role")))
             if role:
                 await member.add_roles(role, reason=f"Application accepted by {i.user}")
                 note = f" · gave {role.mention}"
         if member:
             try:
-                await member.send(f"**{i.guild.name}**: your application was " + ("accepted ✅" if accepted else "rejected ✖️"))
+                await member.send(f"**{i.guild.name}**: your application" + (f" for **{opt['label']}**" if opt.get("label") else "")
+                                  + " was " + ("accepted ✅" if accepted else "rejected ✖️"))
             except discord.HTTPException:
                 pass
         e = i.message.embeds[0] if i.message.embeds else discord.Embed()

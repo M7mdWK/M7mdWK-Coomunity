@@ -189,6 +189,9 @@ class Panels(commands.Cog):
         if n >= len(panels) or k is None or not (0 <= k < len(panels[n].get("options", []))):
             return await i.response.send_message("This option is no longer available.", ephemeral=True)
         opt = panels[n]["options"][k]
+        if opt.get("open", True) is False:
+            msg = (opt.get("closed_message") or "").strip() or "❌ التقديم على **{option}** مغلق حالياً. تابع السيرفر عشان تعرف لما يفتح."
+            return await i.response.send_message(fmt(msg, i.user).replace("{option}", opt.get("label", "")), ephemeral=True)
         qs = self.questions_of(opt)
         if not qs:
             return await i.response.send_message("This application is not set up yet.", ephemeral=True)

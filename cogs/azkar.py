@@ -5,7 +5,8 @@ from discord.ext import commands, tasks
 from db import DEFAULTS
 from utils import text_channel, color, to_int
 
-DEFAULTS.setdefault("azkar", {"enabled": False, "channel": "", "interval": "60", "kind": "both"})
+DEFAULTS.setdefault("azkar", {"enabled": False, "azkar_channel": "", "azkar_interval": "60",
+                              "duas_channel": "", "duas_interval": "60"})
 
 AZKAR = [
     "سُبْحَانَ اللهِ وَبِحَمْدِهِ، سُبْحَانَ اللهِ الْعَظِيمِ",
@@ -57,14 +58,14 @@ DUAS = [
     "اللَّهُمَّ إِنِّي ظَلَمْتُ نَفْسِي ظُلْمًا كَثِيرًا، وَلَا يَغْفِرُ الذُّنُوبَ إِلَّا أَنْتَ، فَاغْفِرْ لِي مَغْفِرَةً مِنْ عِنْدِكَ، وَارْحَمْنِي إِنَّكَ أَنْتَ الْغَفُورُ الرَّحِيمُ",
 ]
 
-ALL = [("ذكر", "🤍", t) for t in AZKAR] + [("دعاء", "🤲", t) for t in DUAS]
+TYPES = {"azkar": ("ذكر", "🤍", AZKAR), "duas": ("دعاء", "🤲", DUAS)}
 
 
 class Azkar(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.last = {}       # guild id -> time of last post
-        self.prev = {}       # guild id -> last text (avoid repeating)
+        self.last = {}       # (guild id, kind) -> time of last post
+        self.prev = {}       # (guild id, kind) -> last text (avoid repeating)
 
     async def cog_load(self):
         self.bot.actions["azkar_test"] = self.send_test
@@ -73,27 +74,27 @@ class Azkar(commands.Cog):
     async def cog_unload(self):
         self.loop.cancel()
 
-    def pick(self, gid, kind):
-        pool = [x for x in ALL if kind == "both" or (kind == "azkar") == (x[0] == "ذكر")]
-        choices = [x for x in pool if x[2] != self.prev.get(gid)] or pool
-        item = random.choice(choices)
-        self.prev[gid] = item[2]
-        return item
+    def pick(self, key, items):
+        choices = [t for t in items if t != self.prev.get(key)] or items
+        text = random.choice(choices)
+        self.prev[key] = text
+        return text
 
-    async def post(self, guild, cfg):
+    async def post(self, guild, cfg, kind):
         az = cfg["azkar"]
-        ch = text_channel(guild, az.get("channel"))
+        ch = text_channel(guild, az.get(f"{kind}_channel"))
         if not ch:
-            return "Choose a channel first."
-        label, icon, text = self.pick(guild.id, az.get("kind") or "both")
-        e = discord.Embed(description=f"**{text}**", color=color(cfg["general"].get("color")))
+            return None
+        label, icon, items = TYPES[kind]
+        e = discord.Embed(description=f"**{self.pick((guild.id, kind), items)}**", color=color(cfg["general"].get("color")))
         e.set_author(name=f"{icon} {label}")
         e.set_footer(text=guild.name)
         await ch.send(embed=e)
-        return f"Sent to #{ch.name}"
+        return f"#{ch.name}"
 
     async def send_test(self, guild, cfg):
-        return await self.post(guild, cfg)
+        sent = [r for r in [await self.post(guild, cfg, k) for k in TYPES] if r]
+        return ("Sent to " + " and ".join(sent)) if sent else "Choose a channel for adhkar or duas first."
 
     @tasks.loop(minutes=1)
     async def loop(self):
@@ -101,19 +102,21 @@ class Azkar(commands.Cog):
         for guild in list(self.bot.guilds):
             cfg = self.bot.store.get(guild.id)
             az = cfg["azkar"]
-            if not az.get("enabled") or not az.get("channel"):
-                self.last.pop(guild.id, None)
-                continue
-            every = max(5, to_int(az.get("interval")) or 60) * 60
-            if guild.id not in self.last:          # just turned on / bot restarted: wait one interval
-                self.last[guild.id] = now
-                continue
-            if now - self.last[guild.id] >= every:
-                self.last[guild.id] = now
-                try:
-                    await self.post(guild, cfg)
-                except discord.HTTPException as e:
-                    print(f"Azkar failed in {guild}: {e}")
+            for kind in TYPES:
+                key = (guild.id, kind)
+                if not az.get("enabled") or not az.get(f"{kind}_channel"):
+                    self.last.pop(key, None)
+                    continue
+                every = max(5, to_int(az.get(f"{kind}_interval")) or 60) * 60
+                if key not in self.last:          # just turned on / bot restarted: wait one interval
+                    self.last[key] = now
+                    continue
+                if now - self.last[key] >= every:
+                    self.last[key] = now
+                    try:
+                        await self.post(guild, cfg, kind)
+                    except discord.HTTPException as e:
+                        print(f"Azkar failed in {guild}: {e}")
 
     @loop.before_loop
     async def before(self):

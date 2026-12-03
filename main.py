@@ -47,18 +47,24 @@ class M7Bot(commands.Bot):
         self.loop.create_task(self.keep_alive())
 
     async def keep_alive(self):
-        """Render free instances sleep after 15 minutes without traffic; ping ourselves every 10."""
-        url = os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL")
+        """Render free instances sleep after 15 minutes without traffic; ping ourselves every 5."""
+        url = (os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
         if not url:
+            print("keep-alive: no RENDER_EXTERNAL_URL, skipping (add PUBLIC_URL in Render > Environment)")
             return
         await self.wait_until_ready()
+        print(f"keep-alive: pinging {url}/health every 5 minutes")
+        first = True
         while not self.is_closed():
             try:
-                async with self.http_session.get(url.rstrip("/") + "/health", timeout=20) as r:
+                async with self.http_session.get(url + "/health", timeout=aiohttp.ClientTimeout(total=30)) as r:
                     await r.read()
+                    if first or r.status != 200:
+                        print(f"keep-alive: {r.status}")
+                        first = False
             except Exception as e:
-                print("keep-alive failed:", e)
-            await asyncio.sleep(600)
+                print("keep-alive failed:", repr(e))
+            await asyncio.sleep(300)
 
     async def on_ready(self):
         print(f"Logged in as {self.user} ({self.user.id}) in {len(self.guilds)} servers")

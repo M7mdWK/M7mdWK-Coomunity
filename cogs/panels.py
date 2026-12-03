@@ -1,19 +1,27 @@
 """Messages & embeds, rules, self roles, color roles, applications (DM questions)."""
-import asyncio
+import asyncio, json
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
+from db import DEFAULTS, PROTECTED_KEYS
 from utils import (fmt, build_embed, embed_is_empty, link_view, text_channel, roles_from, has_any_role,
                    to_int, emoji_or_none, color)
+
+
+# where each application panel was posted, so the bot can update it: {"panel index": [channel id, message id]}
+DEFAULTS.setdefault("apply_msgs", {})
+PROTECTED_KEYS.add("apply_msgs")
 
 
 class Panels(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.sessions = set()   # (guild_id, user_id) with an application in progress
+        self.panel_sig = {}     # (guild_id, panel index) -> what the posted panel currently shows
 
     async def cog_load(self):
         self.bot.actions.update({"embed": self.send_embed, "rules": self.send_rules,
                                  "selfroles": self.send_selfroles, "colors": self.send_colors})
+        self.refresh_panels.start()
         for n in range(10):   # one "send" button per application panel
             self.bot.actions[f"apply{n}"] = (lambda g, c, n=n: self.send_apply(g, c, n))
 
@@ -93,6 +101,24 @@ class Panels(commands.Cog):
     def questions_of(opt):
         return [q.strip() for q in (opt.get("questions") or "").splitlines() if q.strip()][:20]
 
+    def apply_panel(self, guild, cfg, n):
+        """Embed + menu for panel n. Closed options are hidden. Returns (embed, view or None, signature)."""
+        p = cfg["apply"]["panels"][n]
+        opts = [(k, o) for k, o in enumerate(p.get("options", []))
+                if o.get("label") and self.questions_of(o) and o.get("open", True) is not False][:25]
+        e = build_embed(p, guild=guild)
+        view = None
+        if opts:
+            sel = discord.ui.Select(custom_id=f"ap:sel:{n}", placeholder=(p.get("placeholder") or "Choose what to apply for")[:150])
+            for k, o in opts:
+                sel.add_option(label=o["label"][:100], value=str(k), emoji=emoji_or_none(o.get("emoji")),
+                               description=(o.get("description") or None) and o["description"][:100])
+            view = discord.ui.View(timeout=None)
+            view.add_item(sel)
+        sig = json.dumps([p.get(x) for x in ("title", "description", "color", "image", "placeholder")]
+                         + [[k, o.get("label"), o.get("emoji"), o.get("description")] for k, o in opts], ensure_ascii=False)
+        return e, view, sig
+
     async def send_apply(self, guild, cfg, n):
         panels = cfg["apply"].get("panels", [])
         if n >= len(panels):
@@ -101,19 +127,56 @@ class Panels(commands.Cog):
         ch = text_channel(guild, p.get("channel"))
         if not ch:
             return "Choose the channel for this panel first."
-        opts = [(k, o) for k, o in enumerate(p.get("options", [])) if o.get("label") and self.questions_of(o)][:25]
-        if not opts:
+        all_opts = [o for o in p.get("options", []) if o.get("label") and self.questions_of(o)]
+        if not all_opts:
             return "Add at least one option with questions."
-        if not any(text_channel(guild, o.get("review_channel") or cfg["apply"].get("review_channel")) for _, o in opts):
+        if not any(text_channel(guild, o.get("review_channel") or cfg["apply"].get("review_channel")) for o in all_opts):
             return "Choose a review channel first (General or inside the option)."
-        sel = discord.ui.Select(custom_id=f"ap:sel:{n}", placeholder=(p.get("placeholder") or "Choose what to apply for")[:150])
-        for k, o in opts:
-            sel.add_option(label=o["label"][:100], value=str(k), emoji=emoji_or_none(o.get("emoji")),
-                           description=(o.get("description") or None) and o["description"][:100])
-        v = discord.ui.View(timeout=None)
-        v.add_item(sel)
-        await ch.send(embed=build_embed(p, guild=guild), view=v)
-        return f"Application panel sent to #{ch.name}"
+        e, view, sig = self.apply_panel(guild, cfg, n)
+        msg = await ch.send(embed=e, view=view) if view else await ch.send(embed=e)
+        fresh = self.bot.store.get(guild.id)
+        fresh.setdefault("apply_msgs", {})[str(n)] = [str(ch.id), str(msg.id)]
+        await self.bot.store.save(guild.id, fresh)
+        self.panel_sig[(guild.id, n)] = sig
+        closed = "" if view else " (all options are closed, so no menu yet)"
+        return f"Application panel sent to #{ch.name}{closed}"
+
+    @tasks.loop(seconds=20)
+    async def refresh_panels(self):
+        """Keeps posted panels in sync: closing an option removes it from the menu, opening it brings it back."""
+        for guild in list(self.bot.guilds):
+            cfg = self.bot.store.get(guild.id)
+            msgs = cfg.get("apply_msgs") or {}
+            panels = cfg["apply"].get("panels", [])
+            gone = []
+            for key, (cid, mid) in list(msgs.items()):
+                n = to_int(key)
+                if n is None or n >= len(panels):
+                    continue
+                e, view, sig = self.apply_panel(guild, cfg, n)
+                if self.panel_sig.get((guild.id, n)) == sig:
+                    continue
+                ch = text_channel(guild, cid)
+                if not ch:
+                    gone.append(key)
+                    continue
+                try:
+                    await ch.get_partial_message(int(mid)).edit(embed=e, view=view)
+                    self.panel_sig[(guild.id, n)] = sig
+                except discord.NotFound:
+                    gone.append(key)
+                except discord.HTTPException as ex:
+                    print("Panel refresh failed:", ex)
+                    self.panel_sig[(guild.id, n)] = sig   # don't retry every 20 seconds
+            if gone:
+                fresh = self.bot.store.get(guild.id)
+                for key in gone:
+                    fresh.get("apply_msgs", {}).pop(key, None)
+                await self.bot.store.save(guild.id, fresh)
+
+    @refresh_panels.before_loop
+    async def before_refresh(self):
+        await self.bot.wait_until_ready()
 
     # ---------- button / menu handling ----------
     @commands.Cog.listener()

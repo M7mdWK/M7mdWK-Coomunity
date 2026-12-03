@@ -136,7 +136,13 @@ def make_app(bot):
                   "parent": c.category.name if getattr(c, "category", None) else ""} for c in g.channels]
         roles = [{"id": str(x.id), "name": x.name, "color": f"#{x.color.value:06x}" if x.color.value else "",
                   "managed": x.managed} for x in reversed(g.roles) if not x.is_default()]
-        return web.json_response({
+        extra = {}
+        for fn in getattr(bot, "guild_extras", []):
+            try:
+                extra.update(await fn(g))
+            except Exception as e:
+                print("guild extra failed:", e)
+        return web.json_response({**extra,
             "guild": {"id": str(g.id), "name": g.name, "icon": g.icon.url if g.icon else None,
                       "members": g.member_count, "channels": len(g.channels), "roles": len(g.roles),
                       "boosts": g.premium_subscription_count, "bot_role_position": g.me.top_role.position},
